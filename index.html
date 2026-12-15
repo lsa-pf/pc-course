@@ -931,6 +931,7 @@ const ET = (() => {
                 category: CATS.includes(d.category) ? d.category : '2RM',
                 licence: LICENCES.includes(d.licence) ? d.licence : 'Licence',
                 vehicle: String(d.vehicle || ''),
+                asat: String(d.asat || ''), // référence de l'engagement en ligne ASAT (liste « engagés ASAT »)
                 source: d.source === 'fds' ? 'fds' : 'manual',
                 needsReview: !!d.needsReview,
                 planned: !!d.planned && d.source !== 'fds',
@@ -3376,18 +3377,33 @@ const ET = (() => {
                 return true;
             } catch (e) { showBanner('Import impossible : ' + (e && e.message ? e.message : e), false); return false; }
         }
-        // Liste de pilotes FDS : base des pilotes + engagés de l'événement affiché
+        // Liste de pilotes FDS : base des pilotes + engagés de l'événement affiché.
+        // Liste « engagés ASAT » (engagement.asa-tahiti.org) : même format, complété de la licence, de la catégorie
+        // et de la référence d'engagement ; elle fait foi et elle est complète : un engagé ASAT absent a été annulé.
         function importFdsRacers(j, fileName) {
+            const asat = j.source === 'asa-tahiti-engagement';
             const list = (j.racersList || []).filter(r => r && Number.isFinite(+r.bib) && String(r.name || '').trim())
-                .map(r => ({ bib: String(r.bib), name: String(r.name).trim().replace(/\s+/g, ' '), team: String(r.team || '').trim(), gender: r.gender === 2 ? 'Femme' : r.gender === 1 ? 'Homme' : '' }))
+                .map(r => ({
+                    bib: String(r.bib), name: String(r.name).trim().replace(/\s+/g, ' '), team: String(r.team || '').trim(),
+                    gender: r.gender === 2 ? 'Femme' : r.gender === 1 ? 'Homme' : '',
+                    licence: asat && LICENCES.includes(r.licence) ? r.licence : '', category: asat && CATS.includes(r.category) ? r.category : '',
+                    ref: asat ? String(r.reference || r.id || '') : ''
+                }))
                 .sort((a, b) => +a.bib - +b.bib);
-            if (!list.length) { showBanner('Ce fichier de pilotes FDS ne contient aucun pilote.', false); return; }
             const listName = (j.racersListDetails && j.racersListDetails.name) || '';
-            const already = list.filter(r => state.drivers.some(d => d.number === r.bib)).length;
-            const clash = list.filter(r => { const d = state.drivers.find(x => x.number === r.bib); return d && rosterKey(d.name) !== rosterKey(r.name); });
-            let msg = `Liste de pilotes FDS « ${listName || fileName} » : ${list.length} pilote(s).\n\nIls seront ajoutés à la base des pilotes et engagés dans l'événement affiché (${state.meta.name || 'sans nom'}).`;
-            if (already) msg += `\n${already} sont déjà engagés : leur fiche sera complétée (véhicule, genre).`;
+            const aSans = d => !(d.times || []).some(t => String(t || '').trim()) && !(d.penalties || []).some(p => Number(p));
+            const refs = new Set(list.map(r => r.ref).filter(Boolean));
+            const absents = asat && j.complete ? state.drivers.filter(d => d.asat && !refs.has(d.asat)) : [];
+            const aRetirer = absents.filter(aSans), aGarder = absents.filter(d => !aSans(d));
+            if (!list.length && !aRetirer.length) { showBanner('Ce fichier de pilotes ne contient aucun pilote.', false); return; }
+            const trouver = r => (r.ref && state.drivers.find(x => x.asat === r.ref)) || state.drivers.find(x => x.number === r.bib);
+            const already = list.filter(r => trouver(r)).length;
+            const clash = list.filter(r => { const d = trouver(r); return d && !(r.ref && d.asat === r.ref) && rosterKey(d.name) !== rosterKey(r.name); });
+            let msg = `${asat ? 'Liste des engagés ASAT' : 'Liste de pilotes FDS'} « ${listName || fileName} » : ${list.length} pilote(s).\n\nIls seront ajoutés à la base des pilotes et engagés dans l'événement affiché (${state.meta.name || 'sans nom'}).`;
+            if (already) msg += `\n${already} sont déjà engagés : leur fiche sera ${asat ? 'mise à jour (n°, véhicule, catégorie, licence, genre)' : 'complétée (véhicule, genre)'}.`;
             if (clash.length) msg += `\n⚠ N° déjà pris par un autre pilote dans cet événement : ${clash.map(r => r.bib).join(', ')} — ces pilotes ne seront pas engagés.`;
+            if (aRetirer.length) msg += `\n\nEngagement annulé, retiré de l'événement : ${aRetirer.map(d => `n° ${d.number} ${d.name}`).join(', ')}.`;
+            if (aGarder.length) msg += `\n⚠ Engagement annulé mais déjà chronométré, gardé : ${aGarder.map(d => `n° ${d.number} ${d.name}`).join(', ')}.`;
             if (!confirm(msg + '\n\nContinuer ?')) return;
             let added = 0, updated = 0, newRoster = 0;
             let order = state.drivers.reduce((m, d) => Math.max(m, d.order || 0), 0);
@@ -3396,22 +3412,33 @@ const ET = (() => {
                 if (!cur) newRoster++;
                 const known = cur || {};
                 const gender = r.gender || known.gender || registry.pilots[normKey(r.name)] || 'Homme';
-                registry.roster[k] = { ...known, name: known.name || r.name, number: r.bib, gender, category: known.category || registry.vehicles[normKey(r.team)] || '2RM', licence: known.licence || registry.licences[normKey(r.name)] || 'Licence', vehicle: r.team || known.vehicle || '', events: known.events || 0, evIds: known.evIds || [] };
+                registry.roster[k] = { ...known, name: known.name || r.name, number: r.bib, gender, category: r.category || known.category || registry.vehicles[normKey(r.team)] || '2RM', licence: r.licence || known.licence || registry.licences[normKey(r.name)] || 'Licence', vehicle: r.team || known.vehicle || '', events: known.events || 0, evIds: known.evIds || [] };
                 if (r.gender) registry.pilots[normKey(r.name)] = r.gender;
-                const d = state.drivers.find(x => x.number === r.bib);
+                const d = trouver(r);
                 if (d) {
-                    if (rosterKey(d.name) !== k) continue;
-                    if (r.team && !d.vehicle) d.vehicle = r.team;
-                    if (r.gender && d.needsReview) d.gender = r.gender;
+                    if (clash.includes(r)) continue;
+                    if (asat) {
+                        // la liste ASAT fait foi : n° (s'il est libre), véhicule, catégorie, licence, genre
+                        if (d.number !== r.bib && !state.drivers.some(x => x !== d && x.number === r.bib)) d.number = r.bib;
+                        if (r.team) d.vehicle = r.team;
+                        if (r.category) d.category = r.category;
+                        if (r.licence) d.licence = r.licence;
+                        if (r.gender) d.gender = r.gender;
+                        if (r.ref) d.asat = r.ref;
+                    } else {
+                        if (r.team && !d.vehicle) d.vehicle = r.team;
+                        if (r.gender && d.needsReview) d.gender = r.gender;
+                    }
                     updated++; continue;
                 }
                 const ro = registry.roster[k];
-                const nd = normDriver({ id: 'r' + Date.now().toString(36) + r.bib, order: ++order, name: ro.name, number: r.bib, gender: ro.gender, category: ro.category, licence: ro.licence, vehicle: ro.vehicle, source: 'manual' }, state.drivers.length);
+                const nd = normDriver({ id: 'r' + Date.now().toString(36) + r.bib, order: ++order, name: ro.name, number: r.bib, gender: ro.gender, category: ro.category, licence: ro.licence, vehicle: ro.vehicle, asat: r.ref, source: 'manual' }, state.drivers.length);
                 nd.orderAuto = false; nd.planned = true;
                 state.drivers.push(nd); added++;
             }
+            if (aRetirer.length) state.drivers = state.drivers.filter(d => !aRetirer.includes(d));
             saveRegistry(); save();
-            showBanner(`Liste FDS importée : ${added} pilote(s) engagé(s)${updated ? `, ${updated} fiche(s) complétée(s)` : ''}${newRoster ? `, ${newRoster} nouveau(x) dans la base` : ''}. Ordre de passage provisoire par n° croissant : ajustez-le dans l'onglet Pilotes si besoin.`, true);
+            showBanner(`${asat ? 'Liste des engagés ASAT' : 'Liste FDS'} importée : ${added} pilote(s) engagé(s)${updated ? `, ${updated} fiche(s) ${asat ? 'mise(s) à jour' : 'complétée(s)'}` : ''}${aRetirer.length ? `, ${aRetirer.length} retiré(s) (engagement annulé)` : ''}${newRoster ? `, ${newRoster} nouveau(x) dans la base` : ''}. Ordre de passage provisoire par n° croissant : ajustez-le dans l'onglet Pilotes si besoin.`, true);
             evTab = 'pilotes'; renderAll();
         }
         // Passage FDS (avec heures) correspondant à l'heure d'une saisie de commissaire
