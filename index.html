@@ -359,6 +359,7 @@
             </div>
             <div id="fdsInboxBox">
                 <label class="text-xs text-slate-300 flex items-center gap-2 mb-2"><input type="checkbox" id="fdsAuto" onchange="fdsAutoToggle(this.checked)"> Importer automatiquement dans l'événement affiché <span id="fdsAutoInfo" class="text-slate-500"></span></label>
+                <p class="text-xs text-slate-500 -mt-1 mb-2">Résultats FDS : le plus récent est importé. Listes « engagés ASAT » : importées d'elles-mêmes une fois la première liste de l'épreuve importée à la main dans cet événement.</p>
                 <div id="fdsInbox" class="space-y-1 text-sm"></div>
                 <p id="fdsIgnInfo" class="text-xs text-slate-500 mt-2"></p>
             </div>
@@ -954,6 +955,7 @@ const ET = (() => {
                 }
             }
             if (obj && obj.decisions && typeof obj.decisions === 'object') s.decisions = { ...obj.decisions };
+            if (obj && typeof obj.asatEpreuve === 'string') s.asatEpreuve = obj.asatEpreuve; // épreuve ASAT liée (liste des engagés)
             if (obj && obj.pens && typeof obj.pens === 'object') s.pens = { ...obj.pens };
             if (obj && Number.isInteger(obj.nbEssais)) s.nbEssais = Math.max(0, Math.min(2, obj.nbEssais));
             if (obj && Number.isInteger(obj.nbManches)) s.nbManches = Math.max(1, Math.min(6, obj.nbManches));
@@ -2888,6 +2890,8 @@ const ET = (() => {
             }, e => { inbox.sub = null; inbox.err = e && e.code === 'permission-denied' ? 'Accès refusé : ajoutez le bloc « inbox » aux règles de sécurité.' : 'Liaison interrompue (réseau) : reprise automatique.'; renderInbox(); });
         }
         function inboxText(d) { const bin = atob(d.data); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new TextDecoder('utf-8').decode(u); }
+        // Liste « engagés ASAT » reçue : renvoie le JSON (avec racersListDetails.epreuveId), sinon null
+        function inboxAsat(d) { try { const j = JSON.parse(inboxText(d)); return j && j.source === 'asa-tahiti-engagement' && Array.isArray(j.racersList) ? j : null; } catch (e) { return null; } }
         function inboxIsList(d) { try { const j = JSON.parse(inboxText(d)); return j && (j.content === 'racersList' || (Array.isArray(j.racersList) && !Array.isArray(j.results))); } catch (e) { return false; } }
         function inboxImport(id, auto) {
             const d = inbox.docs.find(x => x.id === id); if (!d) return;
@@ -2898,6 +2902,16 @@ const ET = (() => {
         function inboxAuto() {
             if (!fdsAutoSince || view !== 'event' || state.liveFollower) return;
             const done = state.fdsInbox || {};
+            // Listes « engagés ASAT » : seulement celles de l'épreuve déjà liée à cet événement (premier import fait à la main)
+            if (state.asatEpreuve) {
+                const listes = inbox.docs.filter(d => String(d.sentAt) >= fdsAutoSince && !done[d.id] && !fdsIgnored[d.id] && inboxIsList(d))
+                    .filter(d => { const j = inboxAsat(d); return j && j.racersListDetails && j.racersListDetails.epreuveId === state.asatEpreuve; });
+                if (listes.length) {
+                    for (const d of listes.slice(1)) done[d.id] = 'remplacé';
+                    state.fdsInbox = { ...done };
+                    inboxImport(listes[0].id, true);
+                }
+            }
             const fresh = inbox.docs.filter(d => String(d.sentAt) >= fdsAutoSince && !done[d.id] && !fdsIgnored[d.id] && !inboxIsList(d));
             if (!fresh.length) return;
             const last = fresh[0];
@@ -3356,7 +3370,7 @@ const ET = (() => {
                 if (!isCsv) {
                     let j = null; try { j = JSON.parse(text); } catch (e) {}
                     // fichier « Competitors » de l'appli FDS : liste de pilotes, sans résultats
-                    if (j && (j.content === 'racersList' || (Array.isArray(j.racersList) && !Array.isArray(j.results)))) { if (auto) return false; importFdsRacers(j, file.name); return true; }
+                    if (j && (j.content === 'racersList' || (Array.isArray(j.racersList) && !Array.isArray(j.results)))) { if (auto && j.source !== 'asa-tahiti-engagement') return false; return importFdsRacers(j, file.name, auto); }
                 }
                 const f = isCsv ? parseFdsCsv(text) : parseFdsFile(text);
                 const nRuns = f.runs.filter(x => x.status === 'time').length;
@@ -3380,8 +3394,10 @@ const ET = (() => {
         // Liste de pilotes FDS : base des pilotes + engagés de l'événement affiché.
         // Liste « engagés ASAT » (engagement.asa-tahiti.org) : même format, complété de la licence, de la catégorie
         // et de la référence d'engagement ; elle fait foi et elle est complète : un engagé ASAT absent a été annulé.
-        function importFdsRacers(j, fileName) {
+        // auto : liste ASAT de l'épreuve liée, importée sans confirmation (import automatique coché). Renvoie true si importée.
+        function importFdsRacers(j, fileName, auto) {
             const asat = j.source === 'asa-tahiti-engagement';
+            const epreuveId = asat && j.racersListDetails ? String(j.racersListDetails.epreuveId || '') : '';
             const list = (j.racersList || []).filter(r => r && Number.isFinite(+r.bib) && String(r.name || '').trim())
                 .map(r => ({
                     bib: String(r.bib), name: String(r.name).trim().replace(/\s+/g, ' '), team: String(r.team || '').trim(),
@@ -3395,7 +3411,7 @@ const ET = (() => {
             const refs = new Set(list.map(r => r.ref).filter(Boolean));
             const absents = asat && j.complete ? state.drivers.filter(d => d.asat && !refs.has(d.asat)) : [];
             const aRetirer = absents.filter(aSans), aGarder = absents.filter(d => !aSans(d));
-            if (!list.length && !aRetirer.length) { showBanner('Ce fichier de pilotes ne contient aucun pilote.', false); return; }
+            if (!list.length && !aRetirer.length) { if (!auto) showBanner('Ce fichier de pilotes ne contient aucun pilote.', false); return !!auto; }
             const trouver = r => (r.ref && state.drivers.find(x => x.asat === r.ref)) || state.drivers.find(x => x.number === r.bib);
             const already = list.filter(r => trouver(r)).length;
             const clash = list.filter(r => { const d = trouver(r); return d && !(r.ref && d.asat === r.ref) && rosterKey(d.name) !== rosterKey(r.name); });
@@ -3404,7 +3420,9 @@ const ET = (() => {
             if (clash.length) msg += `\n⚠ N° déjà pris par un autre pilote dans cet événement : ${clash.map(r => r.bib).join(', ')} — ces pilotes ne seront pas engagés.`;
             if (aRetirer.length) msg += `\n\nEngagement annulé, retiré de l'événement : ${aRetirer.map(d => `n° ${d.number} ${d.name}`).join(', ')}.`;
             if (aGarder.length) msg += `\n⚠ Engagement annulé mais déjà chronométré, gardé : ${aGarder.map(d => `n° ${d.number} ${d.name}`).join(', ')}.`;
-            if (!confirm(msg + '\n\nContinuer ?')) return;
+            if (asat && !auto && state.asatEpreuve && epreuveId && state.asatEpreuve !== epreuveId) msg += `\n\n⚠ Cet événement était lié à une autre épreuve ASAT : il sera désormais lié à celle-ci.`;
+            if (!auto && !confirm(msg + '\n\nContinuer ?')) return false;
+            if (asat && epreuveId) state.asatEpreuve = epreuveId;
             let added = 0, updated = 0, newRoster = 0;
             let order = state.drivers.reduce((m, d) => Math.max(m, d.order || 0), 0);
             for (const r of list) {
@@ -3438,8 +3456,10 @@ const ET = (() => {
             }
             if (aRetirer.length) state.drivers = state.drivers.filter(d => !aRetirer.includes(d));
             saveRegistry(); save();
-            showBanner(`${asat ? 'Liste des engagés ASAT' : 'Liste FDS'} importée : ${added} pilote(s) engagé(s)${updated ? `, ${updated} fiche(s) ${asat ? 'mise(s) à jour' : 'complétée(s)'}` : ''}${aRetirer.length ? `, ${aRetirer.length} retiré(s) (engagement annulé)` : ''}${newRoster ? `, ${newRoster} nouveau(x) dans la base` : ''}. Ordre de passage provisoire par n° croissant : ajustez-le dans l'onglet Pilotes si besoin.`, true);
-            evTab = 'pilotes'; renderAll();
+            showBanner(`${auto ? '📧 Reçu — ' : ''}${asat ? 'Liste des engagés ASAT' : 'Liste FDS'} importée : ${added} pilote(s) engagé(s)${updated ? `, ${updated} fiche(s) ${asat ? 'mise(s) à jour' : 'complétée(s)'}` : ''}${aRetirer.length ? `, ${aRetirer.length} retiré(s) (engagement annulé)` : ''}${aGarder.length ? `, ⚠ ${aGarder.length} annulé(s) déjà chronométré(s) gardé(s)` : ''}${clash.length ? `, ⚠ n° déjà pris : ${clash.map(r => r.bib).join(', ')}` : ''}${newRoster ? `, ${newRoster} nouveau(x) dans la base` : ''}. Ordre de passage provisoire par n° croissant : ajustez-le dans l'onglet Pilotes si besoin.`, true);
+            if (!auto) evTab = 'pilotes';
+            renderAll();
+            return true;
         }
         // Passage FDS (avec heures) correspondant à l'heure d'une saisie de commissaire
         function passageAt(bib, iso) {
