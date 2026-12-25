@@ -2840,7 +2840,7 @@ const ET = (() => {
         function sauvTexte(ev) { const { vizSel, liveListAt, ...reste } = ev; return JSON.stringify(reste); }
         function sauvEmpreinte(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return t.length + '-' + h.toString(36); }
         // l'appareil qui a seulement rejoint une liaison ne sauvegarde pas : celui qui l'a ouverte s'en charge
-        function sauvConcerne(ev) { return !ev.liveFollower && ev.drivers.length > 0; }
+        function sauvConcerne(ev) { return !ev.liveFollower && (ev.drivers.length > 0 || !!ev.meta.name); }
         function sauvEnRetard() { return Object.values(db.events).filter(ev => sauvConcerne(ev) && (sauv.faites[ev.id] || {}).sig !== sauvEmpreinte(sauvTexte(ev))); }
         function sauvRef(id, version) { const { fs, doc } = window.FB, k = encodeURIComponent(id); return version ? doc(fs, 'sauvegardes', k, 'versions', version) : doc(fs, 'sauvegardes', k); }
         function sauvDelai(p) { return Promise.race([p, new Promise((_, ko) => setTimeout(() => ko({ code: 'unavailable' }), 15000))]); }
@@ -2966,7 +2966,12 @@ const ET = (() => {
             if (!on) return ['#64748b', 'non connecté'];
             if (nc) return ['#fcd34d', 'copie plus récente en ligne'];
             if (sauv.err) return ['#fcd34d', 'en attente'];
-            return sauv.at ? ['#6ee7b7', `à ${hhmm(sauv.at)}`] : ['#64748b', 'en préparation'];
+            // la pastille parle de l'événement affiché, pas seulement du dernier passage
+            if (state.liveFollower) return ['#64748b', 'faite par l\'autre appareil'];
+            if (!sauvConcerne(state)) return ['#64748b', 'événement vide et sans nom'];
+            const f = sauv.faites[state.id];
+            if (!f || !f.at) return ['#64748b', 'en préparation'];
+            return ['#6ee7b7', localDate(f.at) === todayISO() ? `à ${hhmm(f.at)}` : `le ${sauvQuand(f.at)}`];
         }
         function renderSauv() {
             const box = document.getElementById('sauvEtat'); if (!box) return;
