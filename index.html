@@ -128,8 +128,8 @@
                 <label for="eventSelect" class="sr-only">Événement affiché</label>
                 <select id="eventSelect" onchange="switchEvent(this.value)" class="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-amber-400" style="flex:1 1 280px"></select>
                 <button onclick="newEvent()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-2.5 rounded-xl font-bold text-sm transition shadow-md">➕ Nouvel événement</button>
-                <button id="btnExportEvent" onclick="exportData()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-semibold transition shadow-md text-xs sm:text-sm">
-                    💾 Sauvegarder
+                <button id="btnExportEvent" title="Télécharge l'événement affiché dans un fichier, sur cet ordinateur. La copie en ligne se fait toute seule." onclick="exportData()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-semibold transition shadow-md text-xs sm:text-sm">
+                    💾 Exporter un fichier
                 </button>
             </div>
         </header>
@@ -185,7 +185,7 @@
 
         <section id="manageSection" class="bg-slate-800 p-6 rounded-2xl shadow-xl border border-slate-700 no-print">
             <h2 class="text-xl font-bold mb-2 text-slate-200">Gestion des événements</h2>
-            <p class="text-xs text-slate-400 mb-3">« Sauvegarder » enregistre l'événement affiché dans un fichier ; la sauvegarde complète réunit tous les événements et la mémoire des pilotes.</p>
+            <p class="text-xs text-slate-400 mb-3">« Exporter un fichier », en haut de la page, télécharge l'événement affiché sur cet ordinateur ; « Sauvegarde complète » télécharge un fichier réunissant tous les événements et la mémoire des pilotes. Ces fichiers sont distincts de la sauvegarde en ligne, qui est automatique.</p>
             <div class="flex flex-wrap gap-2">
                 <label class="bg-violet-600 hover:bg-violet-500 text-white px-3 py-2 rounded-xl font-semibold transition shadow-md text-xs sm:text-sm cursor-pointer flex items-center">
                     📂 Importer un événement
@@ -202,7 +202,7 @@
                 <p class="text-xs text-slate-400 mb-2">Chaque événement est copié dans la base de la Ligue à chaque clôture de manche, et au plus une minute après une modification. Il se restaure sur n'importe quel ordinateur connecté avec le compte du PC course.</p>
                 <div id="sauvEtat" class="text-sm mb-2"></div>
                 <div class="flex flex-wrap gap-2">
-                    <button type="button" onclick="sauvEnvoyer(true)" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-semibold text-sm">Sauvegarder maintenant</button>
+                    <button type="button" onclick="sauvEnvoyer(true)" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-semibold text-sm">☁️ Copier en ligne maintenant</button>
                     <button type="button" onclick="sauvLister()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-xl font-semibold text-sm">Restaurer depuis le nuage…</button>
                 </div>
                 <div id="sauvListe" class="mt-3 space-y-2 text-sm"></div>
@@ -1059,7 +1059,7 @@ const ET = (() => {
         }
         function deleteEvent() {
             if (view !== 'event') return;
-            if (!confirm(`Supprimer définitivement l'événement « ${eventLabel(state)} » ?\nPensez à le sauvegarder (JSON) avant si vous voulez le conserver.`)) return;
+            if (!confirm(`Supprimer définitivement l'événement « ${eventLabel(state)} » ?\nPensez à l'exporter dans un fichier avant si vous voulez le conserver.`)) return;
             delete db.events[state.id];
             if (!Object.keys(db.events).length) { const ev = defaultState(); db.events[ev.id] = ev; }
             state = sortedEvents()[0];
@@ -2861,7 +2861,7 @@ const ET = (() => {
             try {
                 for (const ev of sauvEnRetard()) {
                     const data = sauvTexte(ev), sig = sauvEmpreinte(data), avant = sauv.faites[ev.id] || {};
-                    if (data.length > SAUV_MAX) { sauv.err = `« ${ev.meta.name || 'sans nom'} » est trop volumineux : utilisez « Sauvegarder » (fichier).`; continue; }
+                    if (data.length > SAUV_MAX) { sauv.err = `« ${ev.meta.name || 'sans nom'} » est trop volumineux : utilisez « Exporter un fichier ».`; continue; }
                     const at = new Date().toISOString();
                     const copie = { name: ev.meta.name, date: ev.meta.date, pilotes: ev.drivers.length, closed: ev.closedThrough, at, appareil: deviceName, deviceId, sig, data };
                     const snap = await sauvDelai(getDocFromServer(sauvRef(ev.id)));
