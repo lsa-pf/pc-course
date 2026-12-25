@@ -197,6 +197,21 @@
                 </button>
                 <button id="btnDeleteEvent" onclick="deleteEvent()" class="bg-rose-500/20 hover:bg-rose-600 text-rose-300 hover:text-white px-3 py-2.5 rounded-xl font-semibold text-sm transition">🗑️ Supprimer l'événement</button>
             </div>
+            <div class="mt-5 pt-4 border-t border-slate-700">
+                <h3 class="font-bold text-emerald-300 mb-1">☁️ Sauvegarde en ligne</h3>
+                <p class="text-xs text-slate-400 mb-2">Chaque événement est copié dans la base de la Ligue à chaque clôture de manche, et au plus une minute après une modification. Il se restaure sur n'importe quel ordinateur connecté avec le compte du PC course.</p>
+                <div id="sauvEtat" class="text-sm mb-2"></div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="sauvEnvoyer(true)" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-semibold text-sm">Sauvegarder maintenant</button>
+                    <button type="button" onclick="sauvLister()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-xl font-semibold text-sm">Restaurer depuis le nuage…</button>
+                </div>
+                <div id="sauvListe" class="mt-3 space-y-2 text-sm"></div>
+            </div>
+            <div class="mt-5 pt-4 border-t border-slate-700">
+                <h3 class="font-bold text-slate-200 mb-1">Données personnelles</h3>
+                <p class="text-xs text-slate-400 mb-2">Listes d'engagés : supprimées au plus tard le 31/01 suivant la saison. Fiches des pilotes : jusqu'au 31/12 de l'année suivant leur dernière participation. Positions e-Trace : effacées d'elles-mêmes à la fin de la course. Les résultats sont conservés.</p>
+                <div id="donneesEtat" class="text-sm"></div>
+            </div>
         </section>
 
         <!-- Bandeau d'état (onglet Course) : liaison, pont, fichiers FDS, téléphones, e-Trace ; un clic ouvre l'onglet concerné -->
@@ -870,7 +885,7 @@ const ET = (() => {
         // Conservée d'une course à l'autre (commune à tous les événements, non effacée quand on vide ou supprime un événement), enrichie à chaque « Modifier ».
         const REG_KEY = 'chronocourse_registre_v1';
         const REG_SEED = {
-            pilots: { 'lioux heiana': 'Femme' },
+            pilots: {},
             vehicles: {
                 'toyota yaris gr': '4RM', 'toyota gr yaris': '4RM',
                 'mitsubishi lancer evolution mk8': '4RM', 'mitsubishi lancer evolution viii': '4RM',
@@ -891,9 +906,7 @@ const ET = (() => {
             registry.licences[normKey(d.name)] = d.licence;
             saveRegistry();
         }
-        // Pilotes et véhicules déjà connus (validés le 16/10/2026 sur le Slalom Yune Tung Challenge)
-        const KNOWN_YT = ['hanouzet jean yves', 'lemaire pascal', 'lioux francky', 'machureau charles', 'bres bastien', 'remusat david', 'orts jean christophe', 'fuchs ryan', 'besombes aurelien', 'vongue olomana', 'formont rodolphe', 'chenon lauric', 'aunoa matahi', 'dufy laurent', 'couret frederic', 'lardant francis'];
-        for (const n of KNOWN_YT) if (!registry.pilots[n]) registry.pilots[n] = 'Homme';
+        // Véhicules déjà connus (validés le 16/10/2026) ; aucun nom de pilote dans ce code public
         for (const v of ['vw golf 2 gti', 'peugeot 205 rally', 'vw scirocco r', 'renault clio 2 rs', 'renault clio 3 rs', 'renault clio williams', 'vw golf 6 gti', 'honda civic', 'citroen ax', 'vw golf 7 gti', 'renault megane rsmk3', 'peugeot 205 rally dm'])
             if (!registry.vehicles[v]) registry.vehicles[v] = '2RM';
         // Complète genre / catégorie d'un pilote importé ; renvoie true si tout est connu
@@ -945,7 +958,7 @@ const ET = (() => {
         function normalizeEvent(obj) {
             const s = defaultState();
             if (obj && typeof obj.id === 'string' && obj.id) s.id = obj.id;
-            if (obj && obj.meta) s.meta = { name: String(obj.meta.name || ''), date: String(obj.meta.date || s.meta.date) };
+            if (obj && obj.meta) s.meta = { name: String(obj.meta.name || ''), date: String(obj.meta.date || s.meta.date), ...(['asat', 'asap'].includes(obj.meta.org) ? { org: obj.meta.org } : {}) };
             const list = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.drivers) ? obj.drivers : []);
             s.drivers = list.map(normDriver);
             if (obj && obj.passages && typeof obj.passages === 'object') {
@@ -2189,8 +2202,11 @@ const ET = (() => {
         function setEvTab(t) { evTab = t; renderAll(); window.scrollTo({ top: document.getElementById('evTabs').offsetTop - 12 }); }
         function rosterKey(name) { return normKey(name).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
         function evDate(ev) { return (ev && ev.meta && ev.meta.date) || ''; }
+        // Fiche échue : 31/12 de l'année suivant la dernière participation (accord ASAT–Ligue). Les résultats des événements, eux, restent.
+        function ficheEchue(date) { const y = Number(String(date || '').slice(0, 4)); return y > 0 && y + 1 < Number(todayISO().slice(0, 4)); }
         function upsertRoster(d, date, countEvent) {
             const k = rosterKey(d.name); if (!k) return false;
+            if (!registry.roster[k] && ficheEchue(date)) return false;
             const cur = registry.roster[k] || { name: d.name, events: 0, evIds: [] };
             const before = JSON.stringify(cur);
             const newer = !cur.lastSeen || String(date) >= String(cur.lastSeen);
@@ -2726,7 +2742,7 @@ const ET = (() => {
         // Le module Firebase (en bas de page) remplit window.FB ; sans réseau ou en fichier local, la page marche comme avant.
         let fbUser = null, liveSubs = [], liveSubCode = null, liveDevices = [], liveListSig = '', liveListTimer = null, liveHeatSent = {}, liveErrMsg = '', liveCount = { infr: 0, rep: 0 }, liveFirst = {};
         window.liveReady = () => renderAll();
-        window.liveAuthChanged = u => { fbUser = u && !u.isAnonymous ? u : null; liveResub(); inboxResub(); renderAll(); };
+        window.liveAuthChanged = u => { fbUser = u && !u.isAnonymous ? u : null; liveResub(); inboxResub(); renderAll(); if (fbUser) { sauvPlanifier(); menageAnciennesLiaisons(); } };
         // ===================== e-Trace : suivi des voitures en piste =====================
         // Les téléphones des pilotes volontaires écrivent leur position dans events/{code}/trace/{uid} ;
         // le tracé de référence (Voiture 0, e-DC) est dans events/{code}/ref/track. Aucune sonnerie : bandeau seulement.
@@ -2740,7 +2756,7 @@ const ET = (() => {
             etr.subs.push(onSnapshot(collection(fs, 'events', code, 'trace'), snap => {
                 const now = Date.now();
                 snap.docChanges().forEach(ch => { if (ch.type === 'removed') etr.tr.delete(ch.doc.id); else etr.tr.set(ch.doc.id, { ...ch.doc.data(), _got: now }); });
-                etr.err = ''; etRender();
+                etr.err = ''; etRender(); menageFinDeCourse();
             }, e => { etr.err = e && e.code === 'permission-denied' ? 'e-Trace refusé : ajoutez le bloc « trace » aux règles de sécurité.' : ''; etRender(); }));
             etr.subs.push(onSnapshot(doc(fs, 'events', code, 'public', 'track'), snap => { etr.trk = snap.exists() ? { ...snap.data(), _got: Date.now() } : null; etRender(); }, () => {}));
             etr.subs.push(onSnapshot(doc(fs, 'events', code, 'ref', 'track'), snap => { etr.ref = snap.exists() ? snap.data() : null; etr.pr = ET.prep(etr.ref); etRender(); }, () => {}));
@@ -2814,6 +2830,214 @@ const ET = (() => {
         }
         setInterval(() => { if (etr.code) etRender(); renderStrip(); }, 1000);
 
+        // ===================== Sauvegarde en ligne =====================
+        // sauvegardes/{événement} : dernière copie ; sauvegardes/{événement}/versions/{m0, m1…} : copie à chaque clôture de manche.
+        // Un ordinateur ne remplace jamais une copie plus récente venue d'un autre : la sienne est alors gardée à part.
+        const SAUV_KEY = 'asat_sauvegardes', SAUV_PILOTES = 'base-des-pilotes', SAUV_MAX = 900000;
+        const sauv = { timer: null, echeance: 0, busy: false, encore: false, err: '', at: null, conflits: {}, liste: null, faites: {}, vu: {} };
+        try { sauv.faites = JSON.parse(localStorage.getItem(SAUV_KEY) || '{}') || {}; } catch (e) { sauv.faites = {}; }
+        function sauvNoter(id, v) { sauv.faites[id] = v; try { localStorage.setItem(SAUV_KEY, JSON.stringify(sauv.faites)); } catch (e) {} }
+        function sauvTexte(ev) { const { vizSel, liveListAt, ...reste } = ev; return JSON.stringify(reste); }
+        function sauvEmpreinte(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return t.length + '-' + h.toString(36); }
+        // l'appareil qui a seulement rejoint une liaison ne sauvegarde pas : celui qui l'a ouverte s'en charge
+        function sauvConcerne(ev) { return !ev.liveFollower && ev.drivers.length > 0; }
+        function sauvEnRetard() { return Object.values(db.events).filter(ev => sauvConcerne(ev) && (sauv.faites[ev.id] || {}).sig !== sauvEmpreinte(sauvTexte(ev))); }
+        function sauvRef(id, version) { const { fs, doc } = window.FB, k = encodeURIComponent(id); return version ? doc(fs, 'sauvegardes', k, 'versions', version) : doc(fs, 'sauvegardes', k); }
+        function sauvDelai(p) { return Promise.race([p, new Promise((_, ko) => setTimeout(() => ko({ code: 'unavailable' }), 15000))]); }
+        function sauvPlanifier() {
+            if (!window.FB || !fbUser) return;
+            const cl = state.closedThrough, vite = sauv.vu[state.id] !== undefined && sauv.vu[state.id] !== cl;
+            sauv.vu[state.id] = cl;
+            const quand = Date.now() + (vite ? 1500 : 60000);
+            if (sauv.timer && sauv.echeance <= quand) return;
+            clearTimeout(sauv.timer); sauv.echeance = quand;
+            sauv.timer = setTimeout(() => { sauv.timer = null; sauvEnvoyer(); }, quand - Date.now());
+        }
+        async function sauvEnvoyer(demande) {
+            if (!window.FB || !fbUser) { if (demande) showBanner('Connectez d\'abord le PC course (onglet Connexions).', false); return; }
+            if (sauv.busy) { sauv.encore = true; return; }
+            sauv.busy = true; sauv.err = ''; renderSauv();
+            const { getDocFromServer, setDoc } = window.FB;
+            try {
+                for (const ev of sauvEnRetard()) {
+                    const data = sauvTexte(ev), sig = sauvEmpreinte(data), avant = sauv.faites[ev.id] || {};
+                    if (data.length > SAUV_MAX) { sauv.err = `« ${ev.meta.name || 'sans nom'} » est trop volumineux : utilisez « Sauvegarder » (fichier).`; continue; }
+                    const at = new Date().toISOString();
+                    const copie = { name: ev.meta.name, date: ev.meta.date, pilotes: ev.drivers.length, closed: ev.closedThrough, at, appareil: deviceName, deviceId, sig, data };
+                    const snap = await sauvDelai(getDocFromServer(sauvRef(ev.id)));
+                    const loin = snap.exists() ? snap.data() : null;
+                    if (loin && loin.sig !== sig && loin.at !== avant.at) {   // modifié entre-temps par un autre ordinateur
+                        await sauvDelai(setDoc(sauvRef(ev.id, 'autre-' + deviceId), copie));
+                        sauv.conflits[ev.id] = { at: loin.at, appareil: loin.appareil };
+                        sauvNoter(ev.id, { ...avant, sig });
+                        continue;
+                    }
+                    if (!loin || loin.sig !== sig) await sauvDelai(setDoc(sauvRef(ev.id), copie));
+                    if (ev.closedThrough >= 0 && avant.closed !== ev.closedThrough) await sauvDelai(setDoc(sauvRef(ev.id, 'm' + ev.closedThrough), copie));
+                    delete sauv.conflits[ev.id];
+                    sauvNoter(ev.id, { sig, at: loin && loin.sig === sig ? loin.at : at, closed: ev.closedThrough });
+                }
+                const reg = JSON.stringify(registry), rs = sauvEmpreinte(reg);
+                if ((sauv.faites[SAUV_PILOTES] || {}).sig !== rs && reg.length <= SAUV_MAX) {
+                    await sauvDelai(setDoc(sauvRef(SAUV_PILOTES), { base: true, at: new Date().toISOString(), data: reg }));
+                    sauvNoter(SAUV_PILOTES, { sig: rs });
+                }
+                sauv.at = new Date().toISOString();
+                if (demande && !sauv.err) showBanner('Sauvegarde en ligne à jour.', true);
+            } catch (e) {
+                sauv.err = e && e.code === 'permission-denied' ? 'Sauvegarde refusée : publiez les nouvelles règles de sécurité (bloc « sauvegardes »).' : 'En attente de réseau : nouvel essai automatique.';
+                if (!(e && e.code)) console.error(e);
+                if (demande) showBanner(sauv.err, false);
+            }
+            sauv.busy = false; renderSauv();
+            if (sauv.encore) { sauv.encore = false; sauvEnvoyer(); }
+        }
+        window.addEventListener('online', () => sauvPlanifier());
+        setInterval(() => { if (sauv.err && fbUser) sauvPlanifier(); }, 60000);
+        // La copie en ligne est plus récente, mais c'est celle de cet ordinateur qui est la bonne
+        async function sauvForcer(id) {
+            const c = sauv.conflits[id]; if (!c) return;
+            if (!confirm(`Remplacer la copie en ligne (${c.appareil || '?'}, ${sauvQuand(c.at)}) par celle de cet ordinateur ?`)) return;
+            sauvNoter(id, { at: c.at }); delete sauv.conflits[id]; sauvEnvoyer(true);
+        }
+        function sauvQuand(iso) { return localDate(iso) ? localDate(iso).split('-').reverse().join('/') + ' à ' + hhmm(iso) : '?'; }
+        async function sauvLister() {
+            const box = document.getElementById('sauvListe');
+            if (!window.FB || !fbUser) { box.textContent = 'Connectez d\'abord le PC course (onglet Connexions).'; return; }
+            box.textContent = 'Lecture des sauvegardes…';
+            try {
+                const { fs, collection, getDocs } = window.FB;
+                const snap = await sauvDelai(getDocs(collection(fs, 'sauvegardes')));
+                sauv.liste = snap.docs.map(d => ({ cle: d.id, id: decodeURIComponent(d.id), ...d.data() })).filter(c => !c.base).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.at).localeCompare(String(a.at)));
+                renderSauvListe();
+            } catch (e) { box.textContent = e && e.code === 'permission-denied' ? 'Accès refusé : publiez les nouvelles règles de sécurité (bloc « sauvegardes »).' : 'Lecture impossible (réseau ?).'; }
+        }
+        async function sauvVersions(i) {
+            const c = sauv.liste[i]; if (!c) return;
+            try {
+                const { fs, collection, getDocs } = window.FB;
+                const snap = await sauvDelai(getDocs(collection(fs, 'sauvegardes', c.cle, 'versions')));
+                c.versions = snap.docs.map(d => ({ v: d.id, ...d.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+            } catch (e) { showBanner('Lecture impossible (réseau ?).', false); }
+            renderSauvListe();
+        }
+        async function sauvRestaurer(i, j) {
+            const c = sauv.liste[i], v = j === undefined ? null : c.versions[j], src = v || c;
+            const ici = db.events[c.id];
+            if (!confirm(`Restaurer « ${src.name || 'sans nom'} », copie du ${sauvQuand(src.at)} (${src.pilotes} pilote(s)) ?` + (ici ? '\n\n⚠ Cet événement existe déjà sur cet ordinateur : il sera remplacé.' : ''))) return;
+            try {
+                const ev = normalizeEvent(JSON.parse(src.data)); ev.id = c.id; delete ev.liveFollower;
+                if (v) delete ev.liveCode;   // copie ancienne : ne pas la laisser recouvrir par la liaison en cours
+                const { getDocFromServer } = window.FB;
+                const base = await sauvDelai(getDocFromServer(sauvRef(SAUV_PILOTES))).catch(() => null);
+                if (base && base.exists()) mergeRegistry(JSON.parse(base.data().data));
+                if (v) { const { cle, id, versions, ...derniere } = c; await sauvDelai(window.FB.setDoc(sauvRef(c.id, 'avant-restauration'), derniere)); }   // la dernière copie reste récupérable
+                sauvNoter(c.id, { sig: v ? '' : sauvEmpreinte(sauvTexte(ev)), at: c.at, closed: ev.closedThrough }); delete sauv.conflits[c.id];
+                view = 'event'; state = db.events[ev.id] = ev; pruneEmptyEvents(ev.id);
+                save(); showCurrentEvent();
+                document.getElementById('sauvListe').innerHTML = ''; sauv.liste = null;
+                showBanner(`« ${ev.meta.name || 'Événement'} » restauré : ${ev.drivers.length} pilote(s), ${stageLabel()}.` + (ev.liveCode ? ` Liaison ${ev.liveCode} reprise par cet ordinateur : ne l'utilisez plus sur l'ancien.` : ''), true);
+            } catch (e) { console.error(e); showBanner('Restauration impossible : copie illisible.', false); }
+        }
+        async function sauvSupprimer(i) {
+            const c = sauv.liste[i];
+            if (!confirm(`Supprimer du nuage toutes les copies de « ${c.name || 'sans nom'} » ?\n(L'événement présent sur un ordinateur n'est pas touché, mais y sera de nouveau sauvegardé à la prochaine modification.)`)) return;
+            try {
+                const { fs, collection, getDocs, deleteDoc } = window.FB;
+                const vs = await sauvDelai(getDocs(collection(fs, 'sauvegardes', c.cle, 'versions')));
+                for (const d of vs.docs) await sauvDelai(deleteDoc(d.ref));
+                await sauvDelai(deleteDoc(sauvRef(c.id)));
+                if (sauv.faites[c.id]) sauvNoter(c.id, { sig: sauv.faites[c.id].sig });
+                sauv.liste.splice(i, 1); renderSauvListe();
+            } catch (e) { showBanner('Suppression impossible (réseau ?).', false); }
+        }
+        function renderSauvListe() {
+            const box = document.getElementById('sauvListe'); if (!sauv.liste) { box.innerHTML = ''; return; }
+            const b = (t, a, c) => `<button type="button" onclick="${a}" class="${c || 'bg-slate-700 hover:bg-slate-600 text-slate-100'} px-2 py-1 rounded-lg text-xs font-bold">${t}</button>`;
+            const info = c => `${c.pilotes} pilote(s) · ${esc(c.appareil || '')} · ${sauvQuand(c.at)}`;
+            const etape = v => v.v === 'avant-restauration' ? 'Dernière copie avant restauration' : /^m\d+$/.test(v.v) ? `Clôture n° ${Number(v.v.slice(1)) + 1}` : `Copie mise à part (${esc(v.appareil || '?')})`;
+            box.innerHTML = sauv.liste.length ? sauv.liste.map((c, i) => `<div class="bg-slate-900/60 rounded-xl p-3 border border-slate-700">
+                <div class="flex flex-wrap items-center justify-between gap-2"><span><b>${esc(c.name || 'Sans nom')}</b> · ${esc(String(c.date || '').split('-').reverse().join('/'))} <span class="text-xs text-slate-400">${info(c)}</span></span>
+                <span class="flex gap-1">${b('Restaurer', `sauvRestaurer(${i})`, 'bg-emerald-600 hover:bg-emerald-500 text-white')}${b('Autres copies', `sauvVersions(${i})`)}${b('Supprimer', `sauvSupprimer(${i})`, 'bg-rose-500/20 hover:bg-rose-600 text-rose-200 hover:text-white')}</span></div>
+                ${c.versions ? (c.versions.length ? c.versions.map((v, j) => `<div class="flex flex-wrap items-center justify-between gap-2 mt-2 pl-3 border-l border-slate-600"><span>${etape(v)} <span class="text-xs text-slate-400">${info(v)}</span></span>${b('Restaurer', `sauvRestaurer(${i},${j})`)}</div>`).join('') : '<div class="text-xs text-slate-500 mt-2">Aucune autre copie.</div>') : ''}</div>`).join('') : '<div class="text-slate-500">Aucune sauvegarde en ligne pour le moment.</div>';
+        }
+        function sauvResume() {
+            const on = !!(window.FB && fbUser), nc = Object.keys(sauv.conflits).filter(id => db.events[id]).length;
+            if (!on) return ['#64748b', 'non connecté'];
+            if (nc) return ['#fcd34d', 'copie plus récente en ligne'];
+            if (sauv.err) return ['#fcd34d', 'en attente'];
+            return sauv.at ? ['#6ee7b7', `à ${hhmm(sauv.at)}`] : ['#64748b', 'en préparation'];
+        }
+        function renderSauv() {
+            const box = document.getElementById('sauvEtat'); if (!box) return;
+            const on = !!(window.FB && fbUser);
+            let h = !on ? '<span class="text-amber-300">Non connectée : ouvrez l\'onglet Connexions et connectez le PC course.</span>'
+                : sauv.err ? `<span class="text-amber-300">${esc(sauv.err)}</span>`
+                : sauv.busy ? 'Envoi en cours…' : sauv.at ? `<span class="text-emerald-300">✔ Dernier contrôle à ${hhmm(sauv.at)}</span>` : 'Première sauvegarde dans une minute.';
+            for (const [id, c] of Object.entries(sauv.conflits)) if (db.events[id]) h += `<div class="mt-1 text-amber-300">« ${esc(db.events[id].meta.name || 'Sans nom')} » : une copie plus récente existe en ligne (${esc(c.appareil || '?')}, ${sauvQuand(c.at)}). Celle de cet ordinateur est gardée à part. <button type="button" class="underline" onclick="sauvLister()">Restaurer celle en ligne</button> · <button type="button" class="underline" onclick="sauvForcer('${esc(id)}')">garder celle d'ici</button></div>`;
+            box.innerHTML = h; renderDonnees(); renderStrip();
+        }
+
+        // ===================== Données personnelles : effacement =====================
+        const menage = { jour: '', faits: {}, passees: [], busy: false };
+        // Positions e-Trace : effacées dès que toutes les manches sont clôturées, puis au plus tard deux jours après la course
+        async function menagePositions(code) {
+            const { fs, collection, getDocs, deleteDoc } = window.FB;
+            const snap = await getDocs(collection(fs, 'events', code, 'trace'));
+            for (const d of snap.docs) await deleteDoc(d.ref);
+            return snap.docs.length;
+        }
+        function menageFinDeCourse() {
+            if (!liveSubCode || state.liveFollower || state.closedThrough < nTot() - 1 || !etr.tr.size || menage.faits[liveSubCode]) { if (state.closedThrough < nTot() - 1) delete menage.faits[liveSubCode]; return; }
+            menage.faits[liveSubCode] = true;
+            menagePositions(liveSubCode).catch(e => console.error('positions e-Trace', e));
+        }
+        async function menageAnciennesLiaisons() {
+            if (!window.FB || !fbUser || menage.jour === todayISO()) return;
+            menage.jour = todayISO();
+            try {
+                const { fs, collection, getDocs } = window.FB, an = todayISO().slice(0, 4);
+                const limite = localDate(new Date(Date.now() - 2 * 86400000).toISOString());
+                const evs = (await getDocs(collection(fs, 'events'))).docs.map(d => ({ code: d.id, date: String(d.data().date || '') })).filter(e => /^\d{4}-\d\d-\d\d$/.test(e.date) && e.code !== liveSubCode);
+                for (const e of evs) if (e.date < limite) await menagePositions(e.code);
+                menage.passees = evs.filter(e => e.date.slice(0, 4) < an).map(e => e.code);
+                renderDonnees();
+            } catch (e) { menage.jour = ''; console.error('ménage', e); }
+        }
+        function donneesEchues() {
+            const an = todayISO().slice(0, 4);
+            const listes = inbox.docs.filter(d => { const j = inboxAsat(d); return j && String((j.racersListDetails && j.racersListDetails.date) || d.sentAt || '').slice(0, 4) < an; });
+            const fiches = Object.entries(registry.roster).filter(([k, r]) => ficheEchue(r.lastSeen) && !rosterDriver(k));
+            return { listes, fiches, liaisons: menage.passees };
+        }
+        function renderDonnees() {
+            const box = document.getElementById('donneesEtat'); if (!box) return;
+            const { listes, fiches, liaisons } = donneesEchues(), l = [];
+            if (listes.length) l.push(`${listes.length} liste(s) d'engagés d'une saison passée`);
+            if (liaisons.length) l.push(`${liaisons.length} liste(s) publiée(s) aux postes lors d'une saison passée`);
+            if (fiches.length) l.push(`${fiches.length} fiche(s) sans participation récente : ${fiches.map(([, r]) => esc(r.name)).join(', ')}`);
+            box.innerHTML = l.length ? `<div class="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3"><b class="text-amber-300">À supprimer :</b><ul class="list-disc ml-5 my-1">${l.map(x => `<li>${x}</li>`).join('')}</ul><button type="button" onclick="donneesSupprimer()" class="bg-rose-600 hover:bg-rose-500 text-white px-3 py-2 rounded-xl font-semibold text-xs">Supprimer ces données</button></div>`
+                : '<span class="text-emerald-300">✔ Rien à supprimer.</span>';
+        }
+        async function donneesSupprimer() {
+            const { listes, fiches, liaisons } = donneesEchues();
+            if (menage.busy || !confirm(`Supprimer définitivement ${listes.length + liaisons.length} liste(s) et ${fiches.length} fiche(s) de pilote ?\nLes résultats et les classements des événements sont conservés.`)) return;
+            menage.busy = true;
+            try {
+                const { fs, doc, deleteDoc } = window.FB || {};
+                for (const d of listes) await deleteDoc(doc(fs, 'inbox', d.id));
+                for (const code of [...liaisons]) {
+                    for (const ev of Object.values(db.events)) if (ev.liveCode === code) { delete ev.liveCode; delete ev.liveFollower; }   // ne pas republier la liste
+                    await deleteDoc(doc(fs, 'events', code, 'public', 'list')); await deleteDoc(doc(fs, 'events', code, 'dc', 'board'));
+                    menage.passees = menage.passees.filter(x => x !== code);
+                }
+                for (const [k, r] of fiches) { delete registry.roster[k]; delete registry.pilots[normKey(r.name)]; delete registry.licences[normKey(r.name)]; }
+                saveRegistry(); save(); renderAll();
+                showBanner('Données personnelles échues supprimées.', true);
+            } catch (e) { console.error(e); showBanner('Suppression incomplète (réseau ou droits) : recommencez.', false); }
+            menage.busy = false; renderDonnees();
+        }
+
         // ===================== Couleurs des manches =====================
         // Essais en gris ardoise, puis une teinte par manche ; mêmes couleurs dans l'en-tête du tableau et sur le bouton de clôture.
         const HEAT_COLORS = ['#0ea5e9', '#8b5cf6', '#ec4899', '#10b981', '#f97316', '#ca8a04'];
@@ -2858,6 +3082,8 @@ const ET = (() => {
             const a = typeof etAlert === 'function' ? etAlert() : null, nt = etr && etr.tr ? etr.tr.size : 0;
             const ac = a && ['orange', 'red', 'lost'].includes(a.lvl) ? ET.COL[a.lvl] : '#a78bfa';
             out.push(chip('etrace', nt || a ? ac : '#64748b', 'e-Trace', a && a.lvl !== 'none' && ET.LBL[a.lvl] ? `n° ${a.bib} · ${ET.LBL[a.lvl].toLowerCase()}` : a && a.lvl === 'ok' ? `n° ${a.bib} en piste · suivi actif` : `${nt} téléphone(s)`));
+            const [sc, sr] = sauvResume();
+            out.push(chip('parametres', sc, 'Sauvegarde', sr));
             const html = out.join('');
             if (box.innerHTML !== html) box.innerHTML = html;
             const dot = document.getElementById('etTabDot');
@@ -2886,7 +3112,7 @@ const ET = (() => {
             const { fs, collection, onSnapshot } = window.FB;
             inbox.sub = onSnapshot(collection(fs, 'inbox'), snap => {
                 inbox.docs = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(d => typeof d.data === 'string').sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
-                inbox.err = ''; inboxAuto(); renderInbox();
+                inbox.err = ''; inboxAuto(); renderInbox(); renderDonnees();
             }, e => { inbox.sub = null; inbox.err = e && e.code === 'permission-denied' ? 'Accès refusé : ajoutez le bloc « inbox » aux règles de sécurité.' : 'Liaison interrompue (réseau) : reprise automatique.'; renderInbox(); });
         }
         function inboxText(d) { const bin = atob(d.data); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new TextDecoder('utf-8').decode(u); }
@@ -3034,7 +3260,8 @@ const ET = (() => {
                 .catch(e => { delete liveHeatSent[liveSubCode]; liveError(e); });
         }
         function liveAfterRender() {
-            liveResub();
+            liveResub(); sauvPlanifier(); menageFinDeCourse();
+            if (evTab === 'parametres') renderSauv();
             if (liveSubCode && !state.liveFollower) { clearTimeout(liveListTimer); liveListTimer = setTimeout(() => livePublishList(false), 1200); liveAnnounce(); liveTrack(); liveBoard(); }
             renderLive();
         }
@@ -3572,7 +3799,7 @@ const ET = (() => {
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
         import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-        import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, onSnapshot, collection } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+        import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs, getDocFromServer, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
         const firebaseConfig = {
             apiKey: "AIzaSyBYM6TXeceffH_8EhN7Z8OHMqqAzCMFVMI",
             authDomain: "pc-course-1f72d.firebaseapp.com",
@@ -3587,7 +3814,7 @@ const ET = (() => {
             let fs;
             try { fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
             catch (e) { fs = initializeFirestore(app, {}); }
-            window.FB = { auth, fs, doc, getDoc, setDoc, updateDoc, onSnapshot, collection,
+            window.FB = { auth, fs, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs, getDocFromServer, deleteDoc,
                 signIn: (e, p) => signInWithEmailAndPassword(auth, e, p), signOut: () => signOut(auth) };
             onAuthStateChanged(auth, u => window.liveAuthChanged && window.liveAuthChanged(u));
             window.liveReady && window.liveReady();
